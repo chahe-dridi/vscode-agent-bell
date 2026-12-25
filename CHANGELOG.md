@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.7.1] — 2026-12-25
+
+- Fix: **Confirmation prompts split across terminal chunks are now detected** — pattern matching keeps a rolling buffer of the last ~200 characters (after ANSI stripping) per execution and tests `buffer + chunk`, clearing the buffer after a match so the same prompt cannot fire twice.
+
 ## [0.7.0] — 2026-10-10
 
 - Fix: **Claude Code hook signals within 400 ms are no longer dropped** — debounce logic in `setupHookSignalWatcher()` now checks both the hook event content and file modification time rather than discarding all changes within a 400 ms window. Distinct events (such as `Notification` immediately followed by `Stop`) now both register alerts, while multiple `fs.watch` events for a single write are still deduplicated.
