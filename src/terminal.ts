@@ -43,6 +43,24 @@ export function terminalPassesNameFilter(terminal: vscode.Terminal): boolean {
   return filters.some((f) => name.includes(f.toLowerCase()));
 }
 
+// Terminal chunks can split a prompt at any byte boundary, so pattern
+// matching needs the tail of the previous chunk(s) as well (#253).
+export const PROMPT_BUFFER_MAX_CHARS = 200;
+
+export class RollingPromptBuffer {
+  private tail = '';
+
+  append(clean: string): string {
+    const combined = this.tail + clean;
+    this.tail = combined.slice(-PROMPT_BUFFER_MAX_CHARS);
+    return combined;
+  }
+
+  clear() {
+    this.tail = '';
+  }
+}
+
 export const lastTriggerAt        = new Map<vscode.Terminal, number>();
 export const commandStartAt       = new Map<vscode.Terminal, number>();
 export const executionControllers = new Map<vscode.Terminal, AbortController>();
@@ -54,10 +72,11 @@ export async function watchExecution(
   execution: vscode.TerminalShellExecution,
   signal: AbortSignal
 ) {
+  const buffer = new RollingPromptBuffer();
   try {
     for await (const chunk of execution.read()) {
       if (signal.aborted) { break; }
-      maybeTrigger(ctx, terminal, chunk);
+      maybeTrigger(ctx, terminal, chunk, buffer);
     }
   } catch (e) {
     if (!signal.aborted) {
@@ -69,7 +88,8 @@ export async function watchExecution(
 export function maybeTrigger(
   ctx: vscode.ExtensionContext,
   terminal: vscode.Terminal,
-  chunk: string
+  chunk: string,
+  buffer?: RollingPromptBuffer
 ) {
   if (!getWatching()) { return; }
   if (mutedTerminals.has(terminal)) { return; }
@@ -85,8 +105,12 @@ export function maybeTrigger(
     log(`[debug] terminal="${terminal.name}" chunk=${JSON.stringify(clean.slice(0, 200))}`);
   }
 
-  const matched = patterns.find((re) => re.test(clean));
+  const text = buffer ? buffer.append(clean) : clean;
+  const matched = patterns.find((re) => re.test(text));
   if (!matched) { return; }
+  // Clear before the debounce check so a debounced match cannot fire
+  // late from the retained tail on a later chunk.
+  buffer?.clear();
 
   const debounceMs = config.get<number>('debounceMs', 4000);
   const now = Date.now();
